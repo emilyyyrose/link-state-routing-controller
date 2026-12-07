@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link-State Routing Controller | Case Study</title>
+<!-- If your portfolio has a shared stylesheet, replace this <style> block with:
+     <link rel="stylesheet" href="../style.css"> -->
+<style>
+  :root { --ink:#1d2330; --muted:#5b6475; --line:#dde1e8; --accent:#2f6fde; --code:#f4f6f9; --todo:#fff6d6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:#fff; }
+  main { max-width:760px; margin:0 auto; padding:48px 22px 80px; }
+  a { color:var(--accent); }
+  .back { font-size:15px; text-decoration:none; }
+  h1 { font-size:2.1rem; line-height:1.2; margin:18px 0 6px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .tags { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 36px; padding:0; list-style:none; }
+  .tags li { font-size:13px; border:1px solid var(--line); border-radius:999px; padding:3px 11px; color:var(--muted); }
+  h2 { font-size:1.3rem; margin:44px 0 10px; padding-top:18px; border-top:1px solid var(--line); }
+  h3 { font-size:1.05rem; margin:26px 0 6px; }
+  code { font:0.88em ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--code); padding:1px 5px; border-radius:4px; }
+  pre { background:#151a23; color:#d9e1ee; padding:16px 18px; border-radius:8px; overflow-x:auto; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  pre code { background:none; padding:0; color:inherit; }
+  pre .hl { color:#ffd479; }
+  figure { margin:22px 0; }
+  figure svg { width:100%; height:auto; border:1px solid var(--line); border-radius:8px; }
+  figcaption { font-size:14px; color:var(--muted); margin-top:6px; }
+  table { border-collapse:collapse; width:100%; font-size:15px; margin:12px 0; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .todo { background:var(--todo); border-left:4px solid #e0b100; padding:12px 16px; border-radius:4px; }
+  .links { margin-top:44px; display:flex; gap:18px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="../index.html">← Back to portfolio</a>
+
+  <h1>Link-State Routing Controller</h1>
+  <p class="sub">A centralized controller that turns live topology changes into consistent, versioned forwarding tables for every router, served to concurrent clients over a JSON-over-TCP protocol.</p>
+  <ul class="tags">
+    <li>Java 21</li><li>Link-state routing</li><li>Dijkstra</li><li>Forwarding tables</li>
+    <li>Snapshot isolation</li><li>Concurrency</li><li>TCP</li><li>JSON wire protocol</li>
+  </ul>
+
+  <!-- ============================================================ -->
+  <h2>The problem, and what I built</h2>
+  <p>In link-state routing, every router's forwarding table comes from the same picture of the network. When a link fails or comes back, every router's routes can change, and they all have to change <em>together</em>. If one client could see A's new routes alongside D's old ones, it could build a path that loops or leads to a dead end.</p>
+  <p>This controller owns that picture. Clients send topology events and query routes concurrently. The scaffold supplied the TCP server, JSON codec, graph store, and Dijkstra solver. <strong>I implemented the two pieces that make it a routing controller</strong>:</p>
+  <ul>
+    <li><code>RoutingController.handle</code>: the ordered event pipeline that validates, applies, recomputes, and atomically publishes a new <em>generation</em> of tables</li>
+    <li><code>ForwardingTableBuilder.build</code>: converting each root's shortest-path tree into first-hop forwarding entries</li>
+  </ul>
+
+  <!-- ============================================================ -->
+  <h2>Architecture and the decisions that mattered</h2>
+
+  <figure>
+    <svg viewBox="0 0 720 330" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="13">
+      <text x="20" y="28" font-weight="600">Topology (generation 1), shortest-path tree from A in blue</text>
+      <!-- edges -->
+      <g stroke-width="2">
+        <line x1="60"  y1="170" x2="180" y2="90"  stroke="#2f6fde"/>
+        <line x1="60"  y1="170" x2="180" y2="250" stroke="#c4c9d3"/>
+        <line x1="180" y1="90"  x2="180" y2="250" stroke="#2f6fde"/>
+        <line x1="180" y1="90"  x2="320" y2="170" stroke="#c4c9d3"/>
+        <line x1="180" y1="250" x2="320" y2="170" stroke="#2f6fde"/>
+        <line x1="320" y1="170" x2="440" y2="170" stroke="#2f6fde"/>
+      </g>
+      <g font-size="12" fill="#5b6475">
+        <text x="110" y="118">1</text><text x="108" y="230">4</text><text x="188" y="174">2</text>
+        <text x="254" y="118">5</text><text x="254" y="228">1</text><text x="378" y="162">3</text>
+      </g>
+      <!-- nodes -->
+      <g font-weight="600" text-anchor="middle">
+        <circle cx="60"  cy="170" r="18" fill="#2f6fde"/><text x="60"  y="175" fill="#fff">A</text>
+        <circle cx="180" cy="90"  r="18" fill="#fff" stroke="#1d2330"/><text x="180" y="95">B</text>
+        <circle cx="180" cy="250" r="18" fill="#fff" stroke="#1d2330"/><text x="180" y="255">C</text>
+        <circle cx="320" cy="170" r="18" fill="#fff" stroke="#1d2330"/><text x="320" y="175">D</text>
+        <circle cx="440" cy="170" r="18" fill="#fff" stroke="#1d2330"/><text x="440" y="175">E</text>
+        <circle cx="440" cy="270" r="18" fill="#fff" stroke="#c4c9d3" stroke-dasharray="3 3"/><text x="440" y="275" fill="#5b6475">F</text>
+      </g>
+      <!-- table -->
+      <g font-size="13">
+        <text x="510" y="64" font-weight="600">A's forwarding table</text>
+        <rect x="505" y="74" width="195" height="190" rx="6" fill="#f4f6f9"/>
+        <g font-family="ui-monospace,Menlo,monospace" font-size="12.5">
+          <text x="518" y="98" fill="#5b6475">dest  next  cost</text>
+          <text x="518" y="124">A     A     0</text>
+          <text x="518" y="148">B     B     1</text>
+          <text x="518" y="172">C     B     3</text>
+          <text x="518" y="196">D     B     4</text>
+          <text x="518" y="220">E     B     7</text>
+          <text x="518" y="244" fill="#5b6475">F     —     unreachable</text>
+        </g>
+      </g>
+      <text x="20" y="312" font-size="12" fill="#5b6475">For E, walk the predecessors back toward A (E ← D ← C ← B ← A). The router next to A on that chain is B, so B is the first hop.</text>
+    </svg>
+    <figcaption>A router only needs to know which neighbor to hand a packet to next. <code>build</code> reduces each shortest-path tree to exactly that, one table per router.</figcaption>
+  </figure>
+
+  <h3>1. Compute from a frozen snapshot, then publish one whole generation</h3>
+  <p><code>handle</code> applies the event and immediately takes an immutable <code>GraphSnapshot</code>. Every root's Dijkstra run and table build reads only that snapshot. Only when <em>all</em> tables are finished does it increment the generation and publish a single <code>ForwardingSnapshot</code> through an atomic reference swap. Readers never take a lock: a <code>QUERY</code> grabs one snapshot reference and answers every pair in its batch from it. That's why a multi-route answer can never mix generations. The design is copy-on-write: writers build a new version off to the side, and readers always see either the old one or the new one, never anything in between.</p>
+
+  <h3>2. One writer at a time, in order</h3>
+  <p><code>handle</code> is <code>synchronized</code>, so topology events are processed one at a time in arrival order. Without that, two events could compute in parallel and the <em>older</em> one could finish last and overwrite the newer tables, resurrecting a link that was already down. Serializing writers costs little here (a full recompute for 40 routers took about 1 ms in the median), and it makes generations strictly increasing and each one a faithful image of the event history.</p>
+
+  <h3>3. Validate before you publish</h3>
+  <p>A bad event (a second <code>INIT</code>, a link change before <code>INIT</code>, an unknown link, a zero cost) throws before anything is published. The client gets an <code>ERROR</code>, and the generation doesn't move. The <code>initialized</code> flag is set only <em>after</em> the graph accepts the topology, so a rejected <code>INIT</code> leaves the controller clean and ready for a corrected retry, not stuck half-initialized.</p>
+
+  <h3>4. From predecessor tree to first hop</h3>
+  <p>Dijkstra returns distances and a predecessor for each reachable node. Forwarding needs the opposite end of that path: the neighbor of the <em>source</em>. <code>build</code> walks each destination's predecessor chain until the parent is the source, and the node it stops on is the next hop. Each destination falls into one of three cases: <strong>self</strong> (next hop is itself, cost 0), <strong>unreachable</strong> (absent from <code>distances</code>, so null next hop and cost), or <strong>reachable</strong>. The provided solver breaks equal-cost ties toward the lexicographically first hop, and the predecessors follow the same choice, so the tables come out deterministic.</p>
+
+  <!-- ============================================================ -->
+  <h2>Verification, and the bug I diagnosed</h2>
+
+  <div class="todo">
+    <strong>TODO (Emily):</strong> Replace this box with 3–5 sentences about the bug or edge case that gave you the most trouble: what you saw, how you narrowed it down, and what fixed it.
+  </div>
+
+  <h3>Scripted scenario</h3>
+  <p>Six routers, with <code>F</code> deliberately isolated, driven through a sequence of failures, recoveries, and invalid events:</p>
+  <table>
+    <tr><th>Gen</th><th>Event</th><th>Result</th></tr>
+    <tr><td>1</td><td><code>INIT</code></td><td>A→D via B, cost 4 (A-B-C-D). A→F unreachable. A→A is self, cost 0.</td></tr>
+    <tr><td>2</td><td><code>LINK_DOWN B-C</code></td><td>A→D reroutes via C, cost 5</td></tr>
+    <tr><td>3</td><td><code>LINK_UP B-C cost 3</code></td><td>A→C ties at 4 (direct vs. via B), and the tie-break picks B</td></tr>
+    <tr><td>4</td><td><code>LINK_DOWN D-E</code></td><td>E is cut off; A→E and E→A both unreachable</td></tr>
+    <tr><td>4</td><td>Second <code>INIT</code>, unknown link, cost 0, unknown router in a query</td><td>Four <code>ERROR</code>s; generation stays 4</td></tr>
+  </table>
+
+  <h3>Concurrency stress test</h3>
+  <p>40 routers and 80 links. One client flapped links (down, then up) for 5 seconds while 8 clients hammered the controller with 80-route <code>QUERY</code> batches. Each batch asked for both X→Y and Y→X. Since links are bidirectional, a batch answered from a single generation must report the same cost in both directions, so any mismatch would prove a torn read.</p>
+  <pre><code>routers=40 links=80 topology_events=1604 final_generation=1605
+QUERY responses=14943 (each 80 routes) <span class="hl">asymmetric_routes=0 generation_regressions=0</span>
+recompute + publish latency: median=1.142ms p95=3.240ms max=19.770ms</code></pre>
+  <p>About 1.2 million route answers came back, none from a mixed generation, and no client ever saw the generation number go backwards.</p>
+
+  <!-- ============================================================ -->
+  <h2>What I'd improve next</h2>
+  <ul>
+    <li><strong>Memoize first hops.</strong> Walking each chain is O(V) per destination, or O(V²) per table. Processing nodes in distance order with <code>firstHop[d] = (pred == source) ? d : firstHop[pred]</code> makes it O(V). That doesn't matter at 64 routers, but it would at scale.</li>
+    <li><strong>Recompute incrementally.</strong> Every event reruns Dijkstra for every root. A link going down only affects roots whose trees used that link, so the other tables could be reused.</li>
+    <li><strong>Coalesce link flaps.</strong> A link that bounces rapidly produces a full recompute and a new generation per bounce. Short batching (dampening, in the spirit of real routing protocols) would trade a few milliseconds of staleness for far less churn.</li>
+  </ul>
+
+  <div class="links">
+    <a href="https://github.com/YOUR-USERNAME/link-state-routing-controller">View source on GitHub →</a>
+  </div>
+</main>
+</body>
+</html>
